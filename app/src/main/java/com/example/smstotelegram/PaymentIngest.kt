@@ -23,12 +23,8 @@ data class IngestResult(val ok: Boolean, val retryable: Boolean, val detail: Str
 object PaymentIngest {
     private const val TAG = "PaymentIngest"
     private const val MAX_ATTEMPTS = 4
-    private val JSON = "application/json; charset=utf-8".toMediaType()
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(40, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .build()
+    /** نفس الـclient المقفول التحويل التلقائي — أي تحويل بيتم يدويًا بعد فحص الوجهة. */
+    private val client = HttpPoster.client()
 
     /**
      * محاولة واحدة متزامنة — يستخدمها طابور الإرسال الدائم (PaymentOutboxWorker).
@@ -36,69 +32,56 @@ object PaymentIngest {
      * /api/payments/ingest بدل ما يروح على صفحة عادية ويرجع 405.
      */
     fun postOnce(rawUrl: String, secret: String, text: String, test: Boolean = false): IngestResult {
-        val url = IngestUrl.normalizeIngest(rawUrl)
-        if (url.isBlank()) {
+        if (rawUrl.isBlank()) {
             return IngestResult(false, false, Explained(
                 "رابط الموقع غير مضبوط", "حقل «رابط الاستقبال» فارغ.",
                 "الإعدادات ← رابط الاستقبال: https://www.fahemt.online/api/payments/ingest").toText())
         }
+        // فحص الـendpoint قبل أي إرسال: https + النطاق الرسمي + المسار بالظبط
+        val url = IngestUrl.validateIngestEndpoint(rawUrl)
+            ?: return IngestResult(false, false, Explained(
+                "رابط الاستقبال مش على النطاق الرسمي",
+                "الرابط لازم يكون https على www.fahemt.online وبمسار /api/payments/ingest بالظبط — " +
+                    "والطلب ما اتبعتش خالص.",
+                "الإعدادات ← رابط الاستقبال: https://www.fahemt.online/api/payments/ingest").toText())
         if (secret.isBlank()) {
             return IngestResult(false, false, Explained(
                 "كلمة سر الربط غير مضبوطة", "حقل «كلمة السر» فارغ.",
                 "الإعدادات ← كلمة السر: ضع نفس قيمة PAYMENT_INGEST_SECRET في Vercel.").toText())
         }
-        val first = try {
-            buildRequest(url, secret.trim(), text, test)
-        } catch (e: Exception) {
-            // رابط غير صالح كان يسبب انهيار التطبيق؛ الآن يظهر السبب
-            return IngestResult(false, false, ErrorExplainer.fromException(e, url).toText())
-        }
-        var target = first.url.toString()
-        var hops = 0
-        while (true) {
-            val response = try {
-                client.newCall(buildRequest(target, secret.trim(), text, test)).execute()
-            } catch (e: IOException) {
-                Log.e(TAG, "فشل الاتصال بالموقع: ${e.javaClass.simpleName}")
-                return IngestResult(false, true, ErrorExplainer.fromException(e, target).toText())
-            } catch (e: Exception) {
-                return IngestResult(false, false, ErrorExplainer.fromException(e, target).toText())
-            }
-            val code = response.code
-            val location = response.header("Location")
-            val raw = response.body?.string() ?: ""
-            response.close()
-            // السيرفر بيرد 301 على النطاق بدون www، وOkHttp بيحوّل البوست لـGET وقتها فيرجع 405.
-            // هنا بنعيد نفس الـPOST على العنوان الجديد بدل ما نوع الطلب يتغيّر — بس بعد التحقق من الوجهة،
-            // لأن الطلب فيه السر وممنوع يروح لأي دومين تاني.
-            if (IngestUrl.isRedirect(code)) {
-                val loc = location
-                if (loc.isNullOrBlank()) {
-                    return IngestResult(false, false, Explained(
-                        "الموقع رد بتحويل بدون عنوان",
-                        "الرد $code مش بيقول رايح فين، فمش آمن نكمل.",
-                        "اتأكد إن الرابط في الإعدادات https://www.fahemt.online/api/payments/ingest").toText())
+        val body = JSONObject().put("text", text).let { if (test) it.put("test", true); it }.toString()
+        return try {
+            val out = HttpPoster.post(client, url, secret.trim(), body)
+            when (out.reject) {
+                PostReject.BAD_ENDPOINT -> IngestResult(false, false, Explained(
+                    "رابط الاستقبال مش على النطاق الرسمي",
+                    "الرابط لازم يكون https على www.fahemt.online وبمسار /api/payments/ingest بالظبط — " +
+                        "والطلب ما اتبعتش خالص.",
+                    "الإعدادات ← رابط الاستقبال: https://www.fahemt.online/api/payments/ingest").toText())
+                PostReject.REDIRECT_NO_LOCATION -> IngestResult(false, false, Explained(
+                    "الموقع رد بتحويل بدون عنوان",
+                    "الرد ${out.code} مش بيقول رايح فين، فمش آمن نكمل.",
+                    "اتأكد إن الرابط في الإعدادات https://www.fahemt.online/api/payments/ingest").toText())
+                PostReject.TOO_MANY_HOPS -> IngestResult(false, false, Explained(
+                    "الموقع حوّل الطلب كذا مرة ورا بعض",
+                    "اتعدّت ${IngestUrl.MAX_REDIRECT_HOPS} تحويلات متتالية، وده مش طبيعي.",
+                    "اتأكد إن الرابط في الإعدادات https://www.fahemt.online/api/payments/ingest").toText())
+                PostReject.REDIRECT_FORBIDDEN -> IngestResult(false, false, Explained(
+                    "الموقع حاول يحوّل الطلب لمكان غير مسموح",
+                    "وجهة التحويل (${out.code}) مش HTTPS، أو مش على نطاق فهمت، أو مسارها مش تحت /api/payments — " +
+                        "والطلب فيه كلمة السر فما اتبعتش للوجهة دي.",
+                    "اتأكد إن الرابط في الإعدادات https://www.fahemt.online/api/payments/ingest").toText())
+                PostReject.NONE -> if (out.ok) {
+                    IngestResult(true, false, describeSuccess(out.body))
+                } else {
+                    Log.e(TAG, "الموقع رفض الطلب: ${out.code} - ${out.body.take(200)}")
+                    val (explained, retryable) = ErrorExplainer.fromHttp(out.code, out.body, out.finalUrl)
+                    IngestResult(false, retryable, explained.toText())
                 }
-                if (!IngestUrl.canFollowRedirect(hops)) {
-                    return IngestResult(false, false, Explained(
-                        "الموقع حوّل الطلب كذا مرة ورا بعض",
-                        "اتعدّت ${IngestUrl.MAX_REDIRECT_HOPS} تحويلات متتالية، وده مش طبيعي.",
-                        "اتأكد إن الرابط في الإعدادات https://www.fahemt.online/api/payments/ingest").toText())
-                }
-                val next = IngestUrl.allowedRedirect(target, loc)
-                    ?: return IngestResult(false, false, Explained(
-                        "الموقع حاول يحوّل الطلب لمكان غير مسموح",
-                        "وجهة التحويل ($code) مش HTTPS، أو مش على نطاق فهمت، أو مسارها مش تحت /api/payments — " +
-                            "والطلب فيه كلمة السر فما اتبعتش للوجهة دي.",
-                        "اتأكد إن الرابط في الإعدادات https://www.fahemt.online/api/payments/ingest").toText())
-                target = next
-                hops++
-                continue
             }
-            if (code in 200..299) return IngestResult(true, false, describeSuccess(raw))
-            Log.e(TAG, "الموقع رفض الطلب: $code - ${raw.take(200)}")
-            val (explained, retryable) = ErrorExplainer.fromHttp(code, raw, target)
-            return IngestResult(false, retryable, explained.toText())
+        } catch (e: IOException) {
+            Log.e(TAG, "فشل الاتصال بالموقع: ${e.javaClass.simpleName}")
+            IngestResult(false, true, ErrorExplainer.fromException(e, url).toText())
         }
     }
 
@@ -129,16 +112,6 @@ object PaymentIngest {
                 attempt++
             }
         }.start()
-    }
-
-    private fun buildRequest(url: String, secret: String, text: String, test: Boolean): Request {
-        val payload = JSONObject().put("text", text)
-        if (test) payload.put("test", true)
-        return Request.Builder()
-            .url(url)
-            .header("x-ingest-secret", secret)
-            .post(payload.toString().toRequestBody(JSON))
-            .build()
     }
 
     /** تفسير رد السيرفر الناجح إلى رسالة مفهومة للمستخدم. */

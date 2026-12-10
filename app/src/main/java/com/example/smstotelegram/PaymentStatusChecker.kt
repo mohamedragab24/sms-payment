@@ -16,8 +16,8 @@ import java.util.concurrent.TimeUnit
  */
 object PaymentStatusChecker {
     private val JSON = "application/json; charset=utf-8".toMediaType()
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+    /** نفس الـclient المقفول التحويل التلقائي — الطلب فيه السر فممنوع يمشي لوحده. */
+    private val client = HttpPoster.client()
 
     /** رابط الاستعلام مشتق من نفس تطبيع رابط الاستقبال (IngestUrl). */
     fun statusUrl(context: Context): String = IngestUrl.statusUrl(Prefs.getIngestUrl(context))
@@ -30,8 +30,12 @@ object PaymentStatusChecker {
             callback(false, "كلمة السر غير مضبوطة", "المطلوب: الإعدادات ← كلمة السر: ضع نفس قيمة PAYMENT_INGEST_SECRET في Vercel.")
             return
         }
-        val url = statusUrl(context)
-        if (url.isBlank()) { callback(false, "رابط الموقع غير مضبوط", "المطلوب: الإعدادات ← رابط الاستقبال."); return }
+        val url = IngestUrl.validateStatusEndpoint(Prefs.getIngestUrl(context))
+        if (url.isNullOrBlank()) {
+            callback(false, "رابط الموقع مش على النطاق الرسمي",
+                "المطلوب: الإعدادات ← رابط الاستقبال: https://www.fahemt.online/api/payments/ingest — والطلب ما اتبعتش خالص.")
+            return
+        }
         val req = try {
             val body = JSONObject().put("txId", txId).put("provider", provider).toString().toRequestBody(JSON)
             Request.Builder().url(url).header("x-ingest-secret", secret).post(body).build()

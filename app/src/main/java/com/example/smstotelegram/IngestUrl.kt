@@ -59,6 +59,30 @@ object IngestUrl {
     fun canFollowRedirect(hops: Int): Boolean = hops < MAX_REDIRECT_HOPS
 
     /**
+     * يتحقق من رابط الاستقبال قبل أول إرسال: لازم https على النطاق الرسمي وبالمسار الصح بالظبط.
+     * يرجع الرابط المطبَّع لو مسموح، أو null لو مرفوض (ومفيش أي طلب بيتبعت وقتها).
+     */
+    fun validateIngestEndpoint(raw: String): String? = validateEndpoint(raw, INGEST_PATH)
+
+    /** نفس الفحص لمسار الاستعلام عن الحالة. */
+    fun validateStatusEndpoint(raw: String): String? = validateEndpoint(raw, STATUS_PATH)
+
+    private fun validateEndpoint(raw: String, expectedPath: String): String? {
+        if (raw.isBlank()) return null
+        val url = stripQuery(remapHost(raw.trim())).trimEnd('/')
+        val target = try {
+            URI(url)
+        } catch (e: Exception) {
+            return null
+        }
+        if (!"https".equals(target.scheme, true)) return null
+        val host = (target.host ?: return null).lowercase()
+        if (host != OFFICIAL_HOST) return null
+        if (target.rawPath != expectedPath) return null
+        return url
+    }
+
+    /**
      * يتحقق من وجهة التحويل قبل إعادة إرسال الطلب.
      *
      * الطلب فيه سر الربط، فممنوع يتبعت لأي دومين تاني يطلبه السيرفر:

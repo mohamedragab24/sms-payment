@@ -15,7 +15,11 @@ import java.io.IOException
  */
 object TelegramSender {
     private const val TAG = "TelegramSender"
-    private val client = OkHttpClient()
+    // التحويل التلقائي مقفول: التوكن جزء من الرابط، فممنوع الطلب يمشي لوحده لوجهة تانية.
+    private val client = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     fun sendToTelegram(context: Context, text: String) {
         val token = Prefs.getBotToken(context)

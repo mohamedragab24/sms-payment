@@ -7,8 +7,6 @@ permissions:
   contents: write
 
 on:
-  push:
-    branches: [ api17-gateway ]
   workflow_dispatch:
 
 jobs:
@@ -76,5 +74,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: gateway17-${{ github.run_number }}
+          prerelease: true
           name: بوابة الدفع فهمت (أندرويد 4.2) 2.0.${{ github.run_number }}
           files: ${{ env.APK }}

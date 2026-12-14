@@ -7,8 +7,6 @@ permissions:
   contents: write
 
 on:
-  push:
-    branches: [ api17-gateway ]
   workflow_dispatch:
 
 jobs:

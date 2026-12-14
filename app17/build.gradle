@@ -19,8 +19,6 @@ def keyAliasValue = secretOf('SMSPAYMENT_KEY_ALIAS')
 def keyPasswordValue = secretOf('SMSPAYMENT_KEY_PASSWORD')
 def hasSigningSecrets = storeFilePath && storePasswordValue && keyAliasValue && keyPasswordValue
 
-// سر الربط المدمج (اختياري): لو موجود في الـCI يتكتب كقيمة افتراضية، والمستخدم يقدر يغيّره من الشاشة
-def ingestSecretValue = secretOf('SMSPAYMENT_INGEST_SECRET')
 
 android {
     namespace 'com.example.gateway17'
@@ -33,7 +31,6 @@ android {
         targetSdk 19
         versionCode appVersionCode
         versionName "2.0." + appVersionCode
-        buildConfigField "String", "INGEST_SECRET", '"' + ingestSecretValue.replace('\\', '\\\\').replace('"', '\\"') + '"'
     }
 
     signingConfigs {
@@ -61,10 +58,6 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
-    }
-
-    buildFeatures {
-        buildConfig true
     }
 
     lint {

@@ -52,6 +52,8 @@ public final class Ingest {
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("x-ingest-secret", secret);
+            // أي تحويل = فشل: الطلب فيه السر، وممنوع يتبعت لهوست تاني (نفس حماية التطبيق القديم)
+            conn.setInstanceFollowRedirects(false);
 
             String payload = "{\"text\":" + quote(text) + "}";
             byte[] bytes = payload.getBytes("UTF-8");
@@ -65,6 +67,11 @@ public final class Ingest {
             }
 
             int code = conn.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String location = conn.getHeaderField("Location");
+                return new Result(false, code, "", "الموقع رد بتحويل (" + code + ") — الطلب ما اتبعتش للوجهة"
+                        + (location == null || location.isEmpty() ? "" : ": " + location));
+            }
             InputStream in = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
             String body = in == null ? "" : read(in);
             boolean ok = code >= 200 && code < 300;

@@ -22,11 +22,12 @@ public final class Prefs {
         return c.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
+    /**
+     * سر الربط بيتكتب على الجهاز بس. ممنوع أي سر يتدمج في البناء:
+     * أي قيمة ثابتة جوه الـAPK تبقى مكشوفة لأي حد عنده الملف.
+     */
     public static String secret(Context c) {
-        String stored = sp(c).getString(K_SECRET, "").trim();
-        if (!stored.isEmpty()) return stored;
-        // لو المستخدم ما كتبش سر، نستخدم السر المدمج وقت البناء (لو موجود)
-        return BuildConfig.INGEST_SECRET == null ? "" : BuildConfig.INGEST_SECRET.trim();
+        return sp(c).getString(K_SECRET, "").trim();
     }
 
     public static void setSecret(Context c, String v) {

@@ -7,6 +7,8 @@ permissions:
   contents: write
 
 on:
+  push:
+    branches: [ api17-gateway ]
   workflow_dispatch:
 
 jobs:
@@ -52,7 +54,6 @@ jobs:
           SMSPAYMENT_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           SMSPAYMENT_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           SMSPAYMENT_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          SMSPAYMENT_INGEST_SECRET: ${{ secrets.PAYMENT_INGEST_SECRET }}
         run: gradle :app17:assembleRelease -PappVersionCode=${{ github.run_number }}
 
       - name: Locate and verify APK

@@ -1,0 +1,88 @@
+plugins {
+    id 'com.android.application'
+}
+
+// رقم الإصدار من GitHub Actions (رقم التشغيل) — نفس أسلوب الموديول القديم
+def appVersionCode = (project.findProperty('appVersionCode') ?: '1').toInteger()
+
+// نفس مفاتيح التوقيع القديمة (نفس المفتاح = نفس شهادة التطبيق الحالي)
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def secretOf = { String key -> ((System.getenv(key) ?: localProps.getProperty(key) ?: '') as String).trim() }
+
+def storeFilePath = secretOf('SMSPAYMENT_STORE_FILE')
+def storePasswordValue = secretOf('SMSPAYMENT_STORE_PASSWORD')
+def keyAliasValue = secretOf('SMSPAYMENT_KEY_ALIAS')
+def keyPasswordValue = secretOf('SMSPAYMENT_KEY_PASSWORD')
+def hasSigningSecrets = storeFilePath && storePasswordValue && keyAliasValue && keyPasswordValue
+
+// سر الربط المدمج (اختياري): لو موجود في الـCI يتكتب كقيمة افتراضية، والمستخدم يقدر يغيّره من الشاشة
+def ingestSecretValue = secretOf('SMSPAYMENT_INGEST_SECRET')
+
+android {
+    namespace 'com.example.gateway17'
+    compileSdk 34
+
+    defaultConfig {
+        // حزمة مستقلة: لا تستبدل التطبيق الحالي على الأجهزة الحديثة، وتُثبَّت جنبه
+        applicationId "com.example.gateway17"
+        minSdk 17
+        targetSdk 19
+        versionCode appVersionCode
+        versionName "2.0." + appVersionCode
+        buildConfigField "String", "INGEST_SECRET", '"' + ingestSecretValue.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    }
+
+    signingConfigs {
+        if (hasSigningSecrets) {
+            release {
+                storeFile file(storeFilePath)
+                storeType 'pkcs12'
+                storePassword storePasswordValue
+                keyAlias keyAliasValue
+                keyPassword keyPasswordValue
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasSigningSecrets) signingConfig signingConfigs.release
+        }
+        debug {
+            if (hasSigningSecrets) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+// نفس حماية الموديول القديم: بناء release بدون مفتاح = APK مكسور
+tasks.register('checkSigningSecrets') {
+    doLast {
+        if (!hasSigningSecrets) {
+            throw new GradleException('بناء release يحتاج مفتاح التوقيع (SMSPAYMENT_* في CI أو local.properties).')
+        }
+    }
+}
+tasks.matching { it.name == 'assembleRelease' || it.name == 'bundleRelease' }.configureEach { dependsOn 'checkSigningSecrets' }
+
+// صفر مكتبات خارجية: لا AndroidX ولا Material ولا OkHttp ولا Firebase ولا Play Services
+dependencies {
+}

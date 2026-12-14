@@ -57,9 +57,12 @@ jobs:
           SMSPAYMENT_INGEST_SECRET: ${{ secrets.PAYMENT_INGEST_SECRET }}
         run: gradle :app17:assembleRelease -PappVersionCode=${{ github.run_number }}
 
-      - name: Verify APK basics
+      - name: Locate and verify APK
         run: |
-          APK=app17/build/outputs/apk/release/app-release.apk
+          set -e
+          APK=$(find app17/build/outputs/apk/release -maxdepth 1 -name "*.apk" | head -n 1)
+          test -n "$APK"
+          echo "APK=$APK" >> "$GITHUB_ENV"
           ls -l "$APK"
           "$ANDROID_HOME"/build-tools/34.0.0/aapt dump badging "$APK" | grep -E "package:|sdkVersion|targetSdkVersion"
 
@@ -67,11 +70,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gateway17-apk-${{ github.run_number }}
-          path: app17/build/outputs/apk/release/app-release.apk
+          path: ${{ env.APK }}
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: gateway17-${{ github.run_number }}
           name: بوابة الدفع فهمت (أندرويد 4.2) 2.0.${{ github.run_number }}
-          files: app17/build/outputs/apk/release/app-release.apk
+          files: ${{ env.APK }}
